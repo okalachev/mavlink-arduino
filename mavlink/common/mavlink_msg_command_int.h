@@ -13,7 +13,7 @@ typedef struct __mavlink_command_int_t {
  float param4; /*<  PARAM4, see MAV_CMD enum*/
  int32_t x; /*<  PARAM5 / local: x position in meters * 1e4, global: latitude in degrees * 10^7*/
  int32_t y; /*<  PARAM6 / local: y position in meters * 1e4, global: longitude in degrees * 10^7*/
- float z; /*<  PARAM7 / z position: global: altitude in meters (relative or absolute, depending on frame).*/
+ float z; /*<  PARAM7 / local: z position in meters, global: altitude in meters (relative or absolute, depending on frame).*/
  uint16_t command; /*<  The scheduled action for the mission item.*/
  uint8_t target_system; /*<  System ID*/
  uint8_t target_component; /*<  Component ID*/
@@ -91,7 +91,7 @@ typedef struct __mavlink_command_int_t {
  * @param param4  PARAM4, see MAV_CMD enum
  * @param x  PARAM5 / local: x position in meters * 1e4, global: latitude in degrees * 10^7
  * @param y  PARAM6 / local: y position in meters * 1e4, global: longitude in degrees * 10^7
- * @param z  PARAM7 / z position: global: altitude in meters (relative or absolute, depending on frame).
+ * @param z  PARAM7 / local: z position in meters, global: altitude in meters (relative or absolute, depending on frame).
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_command_int_pack(uint32_t system_id, uint8_t component_id, mavlink_message_t* msg,
@@ -156,7 +156,7 @@ static inline uint16_t mavlink_msg_command_int_pack(uint32_t system_id, uint8_t 
  * @param param4  PARAM4, see MAV_CMD enum
  * @param x  PARAM5 / local: x position in meters * 1e4, global: latitude in degrees * 10^7
  * @param y  PARAM6 / local: y position in meters * 1e4, global: longitude in degrees * 10^7
- * @param z  PARAM7 / z position: global: altitude in meters (relative or absolute, depending on frame).
+ * @param z  PARAM7 / local: z position in meters, global: altitude in meters (relative or absolute, depending on frame).
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_command_int_pack_status(uint32_t system_id, uint8_t component_id, mavlink_status_t *_status, mavlink_message_t* msg,
@@ -224,7 +224,7 @@ static inline uint16_t mavlink_msg_command_int_pack_status(uint32_t system_id, u
  * @param param4  PARAM4, see MAV_CMD enum
  * @param x  PARAM5 / local: x position in meters * 1e4, global: latitude in degrees * 10^7
  * @param y  PARAM6 / local: y position in meters * 1e4, global: longitude in degrees * 10^7
- * @param z  PARAM7 / z position: global: altitude in meters (relative or absolute, depending on frame).
+ * @param z  PARAM7 / local: z position in meters, global: altitude in meters (relative or absolute, depending on frame).
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_command_int_pack_chan(uint32_t system_id, uint8_t component_id, uint8_t chan,
@@ -328,7 +328,7 @@ static inline uint16_t mavlink_msg_command_int_encode_status(uint32_t system_id,
  * @param param4  PARAM4, see MAV_CMD enum
  * @param x  PARAM5 / local: x position in meters * 1e4, global: latitude in degrees * 10^7
  * @param y  PARAM6 / local: y position in meters * 1e4, global: longitude in degrees * 10^7
- * @param z  PARAM7 / z position: global: altitude in meters (relative or absolute, depending on frame).
+ * @param z  PARAM7 / local: z position in meters, global: altitude in meters (relative or absolute, depending on frame).
  */
 #ifdef MAVLINK_USE_CONVENIENCE_FUNCTIONS
 
@@ -551,7 +551,7 @@ static inline int32_t mavlink_msg_command_int_get_y(const mavlink_message_t* msg
 /**
  * @brief Get field z from command_int message
  *
- * @return  PARAM7 / z position: global: altitude in meters (relative or absolute, depending on frame).
+ * @return  PARAM7 / local: z position in meters, global: altitude in meters (relative or absolute, depending on frame).
  */
 static inline float mavlink_msg_command_int_get_z(const mavlink_message_t* msg)
 {
@@ -580,11 +580,6 @@ static inline void mavlink_msg_command_int_decode(const mavlink_message_t* msg, 
     command_int->frame = mavlink_msg_command_int_get_frame(msg);
     command_int->current = mavlink_msg_command_int_get_current(msg);
     command_int->autocontinue = mavlink_msg_command_int_get_autocontinue(msg);
-#else
-        uint8_t len = msg->len < MAVLINK_MSG_ID_COMMAND_INT_LEN? msg->len : MAVLINK_MSG_ID_COMMAND_INT_LEN;
-        memset(command_int, 0, MAVLINK_MSG_ID_COMMAND_INT_LEN);
-    memcpy(command_int, _MAV_PAYLOAD(msg), len);
-#endif
     if (msg->incompat_flags & MAVLINK_IFLAG_TARGET32) {
         // This uint8_t field cannot retain a wide target. The sentinel is NOT reserved.
         // For routing use mavlink_msg_get_target_sysid(msg, mavlink_get_msg_entry(msg->msgid)).
@@ -592,4 +587,7 @@ static inline void mavlink_msg_command_int_decode(const mavlink_message_t* msg, 
         command_int->target_system = mavlink_msg_target_field(msg->target_sysid);
     }
 
+#else
+    mavlink_msg_decode_target(msg, command_int, MAVLINK_MSG_ID_COMMAND_INT_LEN, 30);
+#endif
 }
