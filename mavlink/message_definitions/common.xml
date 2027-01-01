@@ -1065,6 +1065,16 @@
       <entry value="5" name="REBOOT_SHUTDOWN_ACTION_REBOOT_TO_MASS_STORAGE">
         <description>Reboot component into a mass storage mode.</description>
       </entry>
+      <entry value="6" name="REBOOT_SHUTDOWN_ACTION_REBOOT_TO_ROM_BOOTLOADER">
+        <wip since="2026-11"/>
+        <!-- This entry is work-in-progress and it can therefore change. It should NOT be used in stable production environments. -->
+        <description>Reboot a component into its ROM bootloader.
+          This is the chips-vendors ROM bootloader (such as the STM32 USB DFU or NXP i.MX RT serial downloader, not the flight flight stack's own bootloader).
+          The ROM bootloader allows vendor tools to rewrite all of flash, including the flight stack's bootloader.
+          The component stays in the ROM bootloader until it is reset or power cycled.
+          Components should refuse this action if they run secure (signed) firmware, since the ROM bootloader can write any image.
+        </description>
+      </entry>
     </enum>
     <enum name="REBOOT_SHUTDOWN_CONDITIONS">
       <description>Specifies the conditions under which the MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN command should be accepted.</description>
@@ -1123,7 +1133,7 @@
         <description>Navigate to waypoint. This is intended for use in missions (for guided commands outside of missions use MAV_CMD_DO_REPOSITION).</description>
         <param index="1" label="Hold" units="s" minValue="0">Hold time. (ignored by fixed wing, time to stay at waypoint for rotary wing)</param>
         <param index="2" label="Accept Radius" units="m" minValue="0">Acceptance radius (if the sphere with this radius is hit, the waypoint counts as reached)</param>
-        <param index="3" label="Pass Radius" units="m">0 to pass through the WP, if &gt; 0 radius to pass by WP. Positive value for clockwise orbit, negative value for counter-clockwise orbit. Allows trajectory control.</param>
+        <param index="3" label="Leg Extension" units="m" minValue="0">Distance to continue past the waypoint along the bearing from the previous waypoint (fixed wing). The waypoint completes at the extended point, with no early turn, and following commands start there. If Accept Radius is also set, it applies around the extended point. 0: normal behaviour.</param>
         <param index="4" label="Yaw" units="deg">Desired yaw angle at waypoint (rotary wing). NaN to use the current system yaw heading mode (e.g. yaw towards next waypoint, yaw to home, etc.).</param>
         <param index="5" label="Latitude/X">Latitude (global frame) or X coordinate (local frame), according to MAV_FRAME.</param>
         <param index="6" label="Longitude/Y">Longitude (global frame) or Y coordinate (local frame), according to MAV_FRAME.</param>
@@ -1758,9 +1768,19 @@
         <param index="1" label="Standard Mode" enum="MAV_STANDARD_MODE">The mode to set.</param>
       </entry>
       <entry value="300" name="MAV_CMD_MISSION_START" command="true">
-        <description>start running a mission</description>
-        <param index="1" label="First Item" minValue="0" increment="1">first_item: the first mission item to run</param>
-        <param index="2" label="Last Item" minValue="0" increment="1">last_item:  the last mission item to run (after this item is run, the mission ends)</param>
+        <description>Start running a mission plan.
+        The autopilot should switch to its mission mode and run the mission.
+        By default the mission resumes from the current mission item (as reported in MISSION_CURRENT).
+        An autopilot may instead restart from the first item if the mission has already completed, or if it is configured to always restart.
+        Jump counters (MAV_CMD_DO_JUMP) are reset when the mission restarts from the first item, but not when it resumes.
+        This command must not arm the vehicle (arming is to be done using MAV_CMD_COMPONENT_ARM_DISARM).
+        If the vehicle is disarmed, the autopilot may switch to mission mode so that the mission runs once it is armed, or it may NACK with MAV_RESULT_TEMPORARILY_REJECTED.
+        If the mission is already running, the command should be ACKed and have no effect (use MAV_CMD_DO_SET_MISSION_CURRENT to change the current item).
+        The command must be NACKed with an appropriate result if it cannot be executed as specified, and no changes (such as switching mode or setting the current mission item) may be made.
+        It should be NACKed with MAV_RESULT_FAILED if no mission is present, or MAV_RESULT_DENIED if a param has a non-zero value that the autopilot does not support or that is not valid for the current mission.
+        The default value of both params is 0 (do the default behaviour). Support for any other value is optional.</description>
+        <param index="1" label="First Item" minValue="-1" increment="1">The first mission item to run. 0: default (resume from the current mission item). -1: restart from the first item of the mission. Otherwise the sequence number of the first item to run, which must be in the mission.</param>
+        <param index="2" label="Last Item" minValue="0" increment="1">The last mission item to run (after this item is run, the mission ends). 0: default (run to the end of the mission). Otherwise the sequence number of the last item to run, which must be in the mission and not before the first item.</param>
       </entry>
       <entry value="310" name="MAV_CMD_ACTUATOR_TEST" command="true">
         <description>Actuator testing command. This is similar to MAV_CMD_DO_MOTOR_TEST but operates on the level of output functions, i.e. it is possible to test Motor1 independent from which output it is configured on. Autopilots must NACK this command with MAV_RESULT_TEMPORARILY_REJECTED while armed.</description>
@@ -2087,8 +2107,8 @@
       </entry>
       <entry value="3001" name="MAV_CMD_ARM_AUTHORIZATION_REQUEST" command="true">
         <description>Request authorization to arm the vehicle to a external entity, the arm authorizer is responsible to request all data that is needs from the vehicle before authorize or deny the request.
-		If approved the COMMAND_ACK message progress field should be set with period of time that this authorization is valid in seconds.
-		If the authorization is denied COMMAND_ACK.result_param2 should be set with one of the reasons in MAV_ARM_AUTH_DENIED_REASON.
+		If approved (MAV_RESULT_ACCEPTED), COMMAND_ACK.result_param2 is set to the time in seconds for which the authorization is valid.
+		If denied or temporarily rejected (MAV_RESULT_DENIED, MAV_RESULT_TEMPORARILY_REJECTED), COMMAND_ACK.progress is set to a MAV_ARM_AUTH_DENIED_REASON, and COMMAND_ACK.result_param2 may contain additional information (such as the index of the waypoint that caused denial with MAV_ARM_AUTH_DENIED_REASON_INVALID_WAYPOINT).
         </description>
         <param index="1" label="System ID" minValue="0" maxValue="255" increment="1">Vehicle system id, this way ground station can request arm authorization on behalf of any vehicle</param>
       </entry>
@@ -3288,6 +3308,46 @@
         <description>Default heading.</description>
       </entry>
     </enum>
+    <enum name="NAV_CONTROLLER_SETPOINT_FLAGS" bitmask="true">
+      <wip since="2026-12"/>
+      <!-- This enum is work-in-progress and it can therefore change. It should NOT be used in stable production environments. -->
+      <description>Flags in NAV_CONTROLLER_OUTPUT indicating which setpoints are valid and currently tracked by the navigation controller.</description>
+      <entry value="1" name="NAV_CONTROLLER_SETPOINT_FLAGS_NAV_COURSE_VALID">
+        <description>The course setpoint in nav_course is valid and controlled.</description>
+      </entry>
+      <entry value="2" name="NAV_CONTROLLER_SETPOINT_FLAGS_NAV_HEADING_VALID">
+        <description>The heading setpoint in nav_heading is valid and controlled.</description>
+      </entry>
+      <entry value="4" name="NAV_CONTROLLER_SETPOINT_FLAGS_NAV_ALT_VALID">
+        <description>The altitude setpoint in nav_alt is valid and controlled.</description>
+      </entry>
+      <entry value="8" name="NAV_CONTROLLER_SETPOINT_FLAGS_NAV_SPEED_VALID">
+        <description>The speed setpoint in nav_speed is valid and controlled.</description>
+      </entry>
+      <entry value="16" name="NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_ABOVE_TERRAIN">
+        <description>nav_alt is altitude above terrain, not MSL. Only meaningful if NAV_CONTROLLER_SETPOINT_FLAGS_NAV_ALT_VALID is also set.</description>
+      </entry>
+      <entry value="32" name="NAV_CONTROLLER_SETPOINT_FLAGS_1_THROUGH_4_SUPPORTED">
+        <description>Flags 1 to 4 of setpoint_flags are populated by the sender for valid/controlled fields. Must always be set by senders that support setpoint_flags, even if no setpoint is being tracked. If no flags are set, the sender may not support setpoint_flags, or the extension fields may have been removed (e.g. by a MAVLink 1 link).</description>
+      </entry>
+    </enum>
+    <enum name="NAV_CONTROLLER_SPEED_TYPE">
+      <wip since="2026-11"/>
+      <!-- This enum is work-in-progress and it can therefore change. It should NOT be used in stable production environments. -->
+      <description>Type of the speed setpoint in NAV_CONTROLLER_OUTPUT.</description>
+      <entry value="0" name="NAV_CONTROLLER_SPEED_TYPE_EQUIVALENT_AIRSPEED">
+        <description>Equivalent airspeed (EAS).</description>
+      </entry>
+      <entry value="1" name="NAV_CONTROLLER_SPEED_TYPE_TRUE_AIRSPEED">
+        <description>True airspeed (TAS).</description>
+      </entry>
+      <entry value="2" name="NAV_CONTROLLER_SPEED_TYPE_GROUNDSPEED">
+        <description>Horizontal speed over ground.</description>
+      </entry>
+      <entry value="3" name="NAV_CONTROLLER_SPEED_TYPE_SPEED_THROUGH_WATER">
+        <description>Horizontal speed through water.</description>
+      </entry>
+    </enum>
     <!-- ESTIMATOR_STATUS_FLAGS - these values should be bit-and with the messages flags field to know if flag has been set -->
     <enum name="ESTIMATOR_STATUS_FLAGS" bitmask="true">
       <description>Flags in ESTIMATOR_STATUS message</description>
@@ -3727,7 +3787,7 @@
       </entry>
     </enum>
     <enum name="MAV_ARM_AUTH_DENIED_REASON">
-      <description>Reasons for denying an authorization request made with MAV_CMD_ARM_AUTHORIZATION_REQUEST. If the COMMAND_ACK result is MAV_RESULT_DENIED, this is used to set the reason in the result_param2 field.</description>
+      <description>Reasons for denying an authorization request made with MAV_CMD_ARM_AUTHORIZATION_REQUEST. If the COMMAND_ACK result is MAV_RESULT_DENIED or MAV_RESULT_TEMPORARILY_REJECTED, the reason is set in the COMMAND_ACK.progress field.</description>
       <entry value="0" name="MAV_ARM_AUTH_DENIED_REASON_GENERIC">
         <description>Not a specific reason</description>
       </entry>
@@ -4350,9 +4410,10 @@
       </entry>
     </enum>
     <enum name="TUNE_FORMAT" bitmask="true">
+      <deprecated since="2026-12" replaced_by="PLAY_TUNE">Only used by deprecated messages: PLAY_TUNE_V2 and SUPPORTED_TUNES.</deprecated>
       <description>Tune formats (used for vehicle buzzer/tone generation).</description>
       <entry value="1" name="TUNE_FORMAT_QBASIC1_1">
-        <description>Format is QBasic 1.1 Play: https://www.qbasic.net/en/reference/qb11/Statement/PLAY-006.htm.</description>
+        <description>Format is MAVLink QBasic 1.1 PLAY: https://mavlink.io/en/services/tune.html#mavlink_qbasic_play.</description>
       </entry>
       <entry value="2" name="TUNE_FORMAT_MML_MODERN">
         <description>Format is Modern Music Markup Language (MML): https://en.wikipedia.org/wiki/Music_Macro_Language#Modern_MML.</description>
@@ -4567,6 +4628,9 @@
       </entry>
       <entry value="107" name="FAILURE_UNIT_SYSTEM_TRAFFIC_AVOIDANCE">
         <description>Traffic avoidance system like ADS-B or FLARM.</description>
+      </entry>
+      <entry value="108" name="FAILURE_UNIT_SYSTEM_WINCH">
+        <description>Winch, e.g. as controlled by MAV_CMD_DO_WINCH and reported in WINCH_STATUS.</description>
       </entry>
       <entry value="150" name="FAILURE_UNIT_DATALINK_LTE">
         <description>Data link over a cellular (LTE) connection.</description>
@@ -5189,6 +5253,7 @@
       <field type="uint8_t" name="ack">0: ACK, 1: NACK: Wrong passkey, 2: NACK: Unsupported passkey encryption method, 3: NACK: Already under control</field>
     </message>
     <message id="7" name="AUTH_KEY">
+      <deprecated since="2026-12" replaced_by="Nothing">Not used in current flight stacks or ground stations. For authentication use MAVLink 2 message signing (see SETUP_SIGNING).</deprecated>
       <description>Emit an encrypted signature / key identifying this system. PLEASE NOTE: This protocol has been kept simple, so transmitting the key requires an encrypted channel for true safety.</description>
       <field type="char[32]" name="key">key</field>
     </message>
@@ -5315,10 +5380,10 @@
       <field type="int16_t" name="temperature">Raw Temperature measurement (raw)</field>
     </message>
     <message id="29" name="SCALED_PRESSURE">
-      <description>The pressure readings for the typical setup of one absolute and differential pressure sensor. The units are as specified in each field.</description>
+      <description>Pressure readings for a setup consisting of one absolute and one differential pressure sensor. Pressure values are 0 if not supplied.</description>
       <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since system boot).</field>
-      <field type="float" name="press_abs" units="hPa">Absolute pressure</field>
-      <field type="float" name="press_diff" units="hPa">Differential pressure 1</field>
+      <field type="float" name="press_abs" units="hPa" invalid="0">Absolute pressure</field>
+      <field type="float" name="press_diff" units="hPa" invalid="0">Differential pressure</field>
       <field type="int16_t" name="temperature" units="cdegC">Absolute pressure temperature</field>
       <extensions/>
       <field type="int16_t" name="temperature_press_diff" units="cdegC" invalid="0">Differential pressure temperature (0, if not available). Report values of 0 (or 1) as 1 cdegC.</field>
@@ -5333,19 +5398,7 @@
       <field type="float" name="pitchspeed" units="rad/s">Pitch angular speed</field>
       <field type="float" name="yawspeed" units="rad/s">Yaw angular speed</field>
     </message>
-    <message id="31" name="ATTITUDE_QUATERNION">
-      <description>The attitude of the vehicle body frame (right-handed, X-front, Y-right, Z-down), expressed as a Hamilton quaternion q (w, x, y, z order) that rotates vectors from the body frame to the NED (north-east-down) earth frame: v_NED = q * v_body * q^-1. A zero rotation (body axes aligned with NED) is expressed as (1 0 0 0). For VTOL vehicles the body frame is the one the autopilot uses (e.g. the multicopter or the fixed-wing frame of a tailsitter); repr_offset_q gives the rotation to the frame that should be displayed.</description>
-      <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since system boot).</field>
-      <field type="float" name="q1">Quaternion component 1, w (1 in null-rotation)</field>
-      <field type="float" name="q2">Quaternion component 2, x (0 in null-rotation)</field>
-      <field type="float" name="q3">Quaternion component 3, y (0 in null-rotation)</field>
-      <field type="float" name="q4">Quaternion component 4, z (0 in null-rotation)</field>
-      <field type="float" name="rollspeed" units="rad/s">Roll angular speed (about the body frame X axis)</field>
-      <field type="float" name="pitchspeed" units="rad/s">Pitch angular speed (about the body frame Y axis)</field>
-      <field type="float" name="yawspeed" units="rad/s">Yaw angular speed (about the body frame Z axis)</field>
-      <extensions/>
-      <field type="float[4]" name="repr_offset_q" invalid="[0]">Rotation offset by which the attitude quaternion and angular speed vector should be rotated for user display (quaternion with [w, x, y, z] order, zero-rotation is [1, 0, 0, 0], send [0, 0, 0, 0] if there is no offset or the field is not supported). repr_offset_q rotates vectors from the display frame to the body frame (v_body = repr_offset_q * v_display * repr_offset_q^-1), so the display attitude is q * repr_offset_q and the angular speed vector in the display frame is repr_offset_q^-1 * (rollspeed, pitchspeed, yawspeed) * repr_offset_q. This field is intended for systems in which the reference attitude may change during flight. For example, tailsitter VTOLs rotate their reference attitude by 90 degrees between hover mode and fixed wing mode, thus if the body frame is the multicopter frame (as in PX4), repr_offset_q has no offset in hover mode and is equal to [0.7071, 0, 0.7071, 0] in fixed wing mode.</field>
-    </message>
+    <!-- <message id="31" name="ATTITUDE_QUATERNION"> in standard.xml -->
     <message id="32" name="LOCAL_POSITION_NED">
       <description>The filtered local position (e.g. fused computer vision and accelerometers). Coordinate frame is right-handed, Z-axis down (aeronautical frame, NED / north-east-down convention)</description>
       <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since system boot).</field>
@@ -5607,12 +5660,20 @@
       <description>The state of the navigation and position controller.</description>
       <field type="float" name="nav_roll" units="deg">Current desired roll</field>
       <field type="float" name="nav_pitch" units="deg">Current desired pitch</field>
-      <field type="int16_t" name="nav_bearing" units="deg">Current desired heading</field>
+      <field type="int16_t" name="nav_bearing" units="deg">Desired heading or course: senders differ in which, and in range (-180..180 or 0..360). Kept for receivers that predate nav_heading and nav_course. If NAV_CONTROLLER_SETPOINT_FLAGS_NAV_HEADING_VALID or NAV_CONTROLLER_SETPOINT_FLAGS_NAV_COURSE_VALID is set, receivers should ignore this field and use nav_heading and/or nav_course, as their flags indicate.</field>
       <field type="int16_t" name="target_bearing" units="deg">Bearing to current waypoint/target</field>
       <field type="uint16_t" name="wp_dist" units="m">Distance to active waypoint</field>
-      <field type="float" name="alt_error" units="m">Current altitude error</field>
-      <field type="float" name="aspd_error" units="m/s">Current airspeed error</field>
+      <field type="float" name="alt_error" units="m">Current altitude error: altitude setpoint minus current altitude (positive when the vehicle is below its altitude setpoint).</field>
+      <field type="float" name="aspd_error">Current airspeed error: senders differ in units (m/s or cm/s), sign and speed type. Kept for receivers that predate speed_error. If NAV_CONTROLLER_SETPOINT_FLAGS_NAV_SPEED_VALID is set, receivers should ignore this field and use speed_error.</field>
       <field type="float" name="xtrack_error" units="m">Current crosstrack error on x-y plane</field>
+      <extensions/>
+      <field type="uint8_t" name="setpoint_flags" enum="NAV_CONTROLLER_SETPOINT_FLAGS">Flags indicating which fields contain valid data and are being controlled in the indicated way.</field>
+      <field type="uint8_t" name="speed_type" enum="NAV_CONTROLLER_SPEED_TYPE">Type of speed in nav_speed.</field>
+      <field type="uint16_t" name="nav_heading" units="cdeg" minValue="0" maxValue="35999">Current desired heading (direction the vehicle is pointing) in compass units (0=true north). Set NAV_CONTROLLER_SETPOINT_FLAGS_NAV_HEADING_VALID in setpoint_flags if this contains valid data (if not, set field to 0).</field>
+      <field type="float" name="nav_alt" units="m">Current altitude setpoint, i.e. the value alt_error is measured against (nav_alt = current altitude + alt_error). This is MSL, or altitude above terrain if NAV_CONTROLLER_SETPOINT_FLAGS_ALTITUDE_ABOVE_TERRAIN is set. This is an intermediate setpoint that may be rate-limited or ramped, not the final target altitude of the waypoint or command. Set NAV_CONTROLLER_SETPOINT_FLAGS_NAV_ALT_VALID in setpoint_flags if this contains valid data (if not, set field to 0).</field>
+      <field type="float" name="nav_speed" units="m/s">Current speed setpoint, of the type given in speed_type. This is an intermediate setpoint that may be rate-limited or ramped, not the final commanded or cruise speed. Negative values indicate reversing. Set NAV_CONTROLLER_SETPOINT_FLAGS_NAV_SPEED_VALID in setpoint_flags if this contains valid data (if not, set field to 0).</field>
+      <field type="uint16_t" name="nav_course" units="cdeg" minValue="0" maxValue="35999">Current desired course over ground (direction of travel) in compass units (0=true north). Set NAV_CONTROLLER_SETPOINT_FLAGS_NAV_COURSE_VALID in setpoint_flags if this contains valid data (if not, set field to 0).</field>
+      <field type="float" name="speed_error" units="m/s" invalid="NaN">Current speed error: the speed setpoint (nav_speed) minus the current speed, of the type given in speed_type (nav_speed and the current speed are negative when reversing; positive when more forward speed is desired). Valid when NAV_CONTROLLER_SETPOINT_FLAGS_NAV_SPEED_VALID is set (if not, set field to 0); NaN if the current speed is unknown.</field>
     </message>
     <message id="63" name="GLOBAL_POSITION_INT_COV">
       <description>The filtered global position (e.g. fused GPS and accelerometers). The position is in GPS-frame (right-handed, Z-up). It  is designed as scaled integer message since the resolution of float is not sufficient. NOTE: This message is intended for onboard networks / companion computers and higher-bandwidth links and optimized for accuracy and completeness. Please use the GLOBAL_POSITION_INT message for a minimal subset.</description>
@@ -5620,7 +5681,7 @@
       <field type="uint8_t" name="estimator_type" enum="MAV_ESTIMATOR_TYPE">Class id of the estimator this estimate originated from.</field>
       <field type="int32_t" name="lat" units="degE7">Latitude</field>
       <field type="int32_t" name="lon" units="degE7">Longitude</field>
-      <field type="int32_t" name="alt" units="mm">Altitude in meters above MSL</field>
+      <field type="int32_t" name="alt" units="mm">Altitude above MSL</field>
       <field type="int32_t" name="relative_alt" units="mm">Altitude above ground</field>
       <field type="float" name="vx" units="m/s">Ground X Speed (Latitude)</field>
       <field type="float" name="vy" units="m/s">Ground Y Speed (Longitude)</field>
@@ -6433,10 +6494,10 @@
       <field type="uint16_t" name="loaded">Number of 4x4 terrain blocks in memory</field>
     </message>
     <message id="137" name="SCALED_PRESSURE2">
-      <description>Barometer readings for 2nd barometer</description>
+      <description>Pressure readings for a second setup, consisting of one absolute and one differential pressure sensor. Pressure values are 0 if not supplied.</description>
       <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since system boot).</field>
-      <field type="float" name="press_abs" units="hPa">Absolute pressure</field>
-      <field type="float" name="press_diff" units="hPa">Differential pressure</field>
+      <field type="float" name="press_abs" units="hPa" invalid="0">Absolute pressure</field>
+      <field type="float" name="press_diff" units="hPa" invalid="0">Differential pressure</field>
       <field type="int16_t" name="temperature" units="cdegC">Absolute pressure temperature</field>
       <extensions/>
       <field type="int16_t" name="temperature_press_diff" units="cdegC" invalid="0">Differential pressure temperature (0, if not available). Report values of 0 (or 1) as 1 cdegC.</field>
@@ -6484,10 +6545,10 @@
       <field type="uint8_t[120]" name="storage">The storage path the autopilot wants the URI to be stored in. Will only be valid if the transfer_type has a storage associated (e.g. MAVLink FTP).</field>
     </message>
     <message id="143" name="SCALED_PRESSURE3">
-      <description>Barometer readings for 3rd barometer</description>
+      <description>Pressure readings for a third setup, consisting of one absolute and one differential pressure sensor. Pressure values are 0 if not supplied.</description>
       <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since system boot).</field>
-      <field type="float" name="press_abs" units="hPa">Absolute pressure</field>
-      <field type="float" name="press_diff" units="hPa">Differential pressure</field>
+      <field type="float" name="press_abs" units="hPa" invalid="0">Absolute pressure</field>
+      <field type="float" name="press_diff" units="hPa" invalid="0">Differential pressure</field>
       <field type="int16_t" name="temperature" units="cdegC">Absolute pressure temperature</field>
       <extensions/>
       <field type="int16_t" name="temperature_press_diff" units="cdegC" invalid="0">Differential pressure temperature (0, if not available). Report values of 0 (or 1) as 1 cdegC.</field>
@@ -6902,8 +6963,7 @@
       <field type="uint8_t" name="state" display="bitmask">Bitmap for state of buttons.</field>
     </message>
     <message id="258" name="PLAY_TUNE">
-      <superseded since="2019-10" replaced_by="PLAY_TUNE_V2">New version explicitly defines format. More interoperable.</superseded>
-      <description>Control vehicle tone generation (buzzer).</description>
+      <description>Control vehicle tone generation (buzzer). The tune format is MAVLink QBasic 1.1 PLAY: https://mavlink.io/en/services/tune.html#mavlink_qbasic_play.</description>
       <field type="uint8_t" name="target_system">System ID</field>
       <field type="uint8_t" name="target_component">Component ID</field>
       <field type="char[30]" name="tune">tune in board specific format</field>
@@ -7004,7 +7064,7 @@
       <field type="uint32_t" name="landing_time" units="ms" invalid="0">Timestamp at landing (in ms since system boot). Set to 0 at boot and on arming.</field>
     </message>
     <message id="265" name="MOUNT_ORIENTATION">
-      <superseded since="2020-01" replaced_by="MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW">This message is being superseded by MAV_CMD_DO_GIMBAL_MANAGER_PITCHYAW. The message can still be used to communicate with legacy gimbals implementing it.</superseded>
+      <superseded since="2020-01" replaced_by="GIMBAL_DEVICE_ATTITUDE_STATUS">This message is being superseded by GIMBAL_DEVICE_ATTITUDE_STATUS. The message can still be used to communicate with legacy gimbals implementing it.</superseded>
       <description>Orientation of a mount</description>
       <field type="uint32_t" name="time_boot_ms" units="ms">Timestamp (time since system boot).</field>
       <field type="float" name="roll" units="deg" invalid="NaN">Roll in global frame (set to NaN for invalid).</field>
@@ -7816,13 +7876,15 @@
       <field type="char[100]" name="uri">MAVLink FTP URI for the general metadata file (COMP_METADATA_TYPE_GENERAL), which may be compressed with xz. The file contains general component metadata, and may contain URI links for additional metadata (see COMP_METADATA_TYPE). The information is static from boot, and may be generated at compile time. The string needs to be zero terminated.</field>
     </message>
     <message id="400" name="PLAY_TUNE_V2">
-      <description>Play vehicle tone/tune (buzzer). Supported tunes can be determined using SUPPORTED_TUNES. Supersedes message PLAY_TUNE.</description>
+      <deprecated since="2026-12" replaced_by="PLAY_TUNE">PLAY_TUNE now has a standard tune format, so the main justification for PLAY_TUNE_V2 is no longer valid.</deprecated>
+      <description>Play vehicle tone/tune (buzzer). Supported tunes can be determined using SUPPORTED_TUNES. The tune microservice is documented at https://mavlink.io/en/services/tune.html</description>
       <field type="uint8_t" name="target_system">System ID</field>
       <field type="uint8_t" name="target_component">Component ID</field>
       <field type="uint32_t" name="format" enum="TUNE_FORMAT">Tune format</field>
       <field type="char[248]" name="tune">Tune definition as a NULL-terminated string.</field>
     </message>
     <message id="401" name="SUPPORTED_TUNES">
+      <deprecated since="2026-12" replaced_by="PLAY_TUNE">Only used by the deprecated message PLAY_TUNE_V2.</deprecated>
       <description>Tune formats supported by vehicle, i.e. via PLAY_TUNE_V2. This should be emitted as response to MAV_CMD_REQUEST_MESSAGE.</description>
       <field type="uint8_t" name="target_system">System ID</field>
       <field type="uint8_t" name="target_component">Component ID</field>
